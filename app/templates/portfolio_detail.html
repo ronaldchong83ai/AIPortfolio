@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Portfolio - {{ portfolio.ticker }}</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+    <style>
+        [x-cloak] { display: none !important; }
+        .table-scroll-wrapper { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+        .table-scroll-wrapper thead th, .table-scroll-wrapper tbody td { white-space: nowrap; }
+        .table-scroll-wrapper .col-freeze-1, .table-scroll-wrapper .col-freeze-2 {
+            position: sticky; z-index: 10; background: inherit;
+        }
+        .table-scroll-wrapper thead .col-freeze-1 { left: 0; background: #f9fafb; z-index: 20; }
+        .table-scroll-wrapper thead .col-freeze-2 { left: 80px; background: #f9fafb; z-index: 20; }
+        .table-scroll-wrapper tbody .col-freeze-1 { left: 0; background: #ffffff; }
+        .table-scroll-wrapper tbody .col-freeze-2 { left: 80px; background: #ffffff; }
+        .table-scroll-wrapper tbody tr:hover .col-freeze-1,
+        .table-scroll-wrapper tbody tr:hover .col-freeze-2 { background: #f9fafb; }
+        .landscape-prompt { display: none; }
+        @media (max-width: 768px) and (orientation: portrait) {
+            .landscape-prompt { display: flex; }
+        }
+    </style>
+</head>
+
+<body class="bg-gray-100 min-h-screen" x-data="portfolioDetail()" x-init="init()" onunload="">
+    <!-- Header -->
+    <nav class="bg-white shadow">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div class="flex justify-between min-h-16 items-center flex-wrap sm:flex-nowrap py-2 sm:py-0 gap-4">
+                <div class="flex items-center space-x-4 flex-wrap">
+                    <a href="../?year={{ selected_year }}" class="text-blue-600 hover:text-blue-800 text-sm mr-1">&larr; Back</a>
+                    <h1 class="text-xl font-bold text-gray-800 my-1">
+                        {{ portfolio.ticker }} - {{ portfolio.ticker_description or portfolio.ticker }}
+                    </h1>
+                    <div class="flex items-center space-x-2 text-sm my-1">
+                        <span class="bg-gray-100 text-gray-800 px-3 py-1 rounded-full font-semibold border border-gray-200">
+                            Price: <span class="text-gray-900" x-text="currentPrice ? '$' + Number(currentPrice).toFixed(2) : '-'"></span>
+                        </span>
+                        <span class="px-3 py-1 rounded-full font-semibold border"
+                            :class="totalPL >= 0 ? 'bg-green-50 text-green-700 border-green-200' : 'bg-red-50 text-red-700 border-red-200'">
+                            Total P&L: <span x-text="fmt$(totalPL)"></span>
+                        </span>
+                    </div>
+                </div>
+                <div class="flex items-center space-x-4">
+                    <span class="text-sm text-gray-600">{{ user.display_name or user.telegram_id }}</span>
+                    <a href="../logout" class="text-sm text-blue-600 hover:text-blue-800">Logout</a>
+                </div>
+            </div>
+        </div>
+    </nav>
+
+    <!-- Main Content -->
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        <!-- Controls: Year + Buy Form + P&L -->
+        <div class="bg-white p-6 rounded-lg shadow mb-6">
+            <div class="flex gap-4 items-end flex-wrap">
+                <div class="w-24 flex-shrink-0">
+                    <label class="block text-sm font-medium text-gray-700 mb-1">Year</label>
+                    <select x-model="selectedYear" @change="loadLots()"
+                        class="w-full px-3 py-2 border border-gray-300 rounded-md">
+                        {% for y in range(selected_year if selected_year > 2026 else 2026, 2019, -1) %}
+                        <option value="{{ y }}">{{ y }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="w-24 flex-shrink-0">
+                    <label class="block text-sm font-medium text-gray-700 mb-1">Buy Qty</label>
+                    <input type="number" step="1" min="1" x-model="buyForm.quantity" placeholder="Qty"
+                        @keydown="if(['-', 'e', 'E', '+'].includes($event.key)) $event.preventDefault()"
+                        class="w-full px-3 py-2 border border-gray-300 rounded-md">
+                </div>
+                <div class="w-24 flex-shrink-0">
+                    <label class="block text-sm font-medium text-gray-700 mb-1">Buy Price</label>
+                    <input type="number" step="0.01" min="0.01" x-model="buyForm.price" placeholder="$/share"
+                        @keydown="if(['-', 'e', 'E', '+'].includes($event.key)) $event.preventDefault()"
+                        class="w-full px-3 py-2 border border-gray-300 rounded-md">
+                </div>
+                <div class="w-32 flex-shrink-0">
+                    <label class="block text-sm font-medium text-gray-700 mb-1">Date</label>
+                    <input type="date" x-model="buyForm.date"
+                        class="w-full px-3 py-2 border border-gray-300 rounded-md">
+                </div>
+                <div class="w-20 flex-shrink-0">
+                    <label class="block text-sm font-medium text-gray-700 mb-1">&nbsp;</label>
+                    <button @click="addBuy()" :disabled="buying"
+                        class="w-full bg-green-600 text-white px-4 py-2 rounded-md hover:bg-green-700 font-medium disabled:opacity-40">
+                        <span x-show="!buying">Buy</span>
+                        <span x-show="buying">...</span>
+                    </button>
+            </div>
+        </div>
+
+        <!-- Landscape Prompt -->
+        <div class="landscape-prompt bg-blue-50 border border-blue-200 rounded-lg p-4 mb-4 items-center gap-3">
+            <svg class="w-6 h-6 text-blue-500 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z"/>
+            </svg>
+            <p class="text-sm text-blue-700">
+                <strong>Tip:</strong> Rotate to <strong>landscape</strong> for full table view.
+            </p>
+        </div>
+
+        <!-- Lots Table -->
+        <div class="bg-white rounded-lg shadow overflow-hidden">
+            <div class="table-scroll-wrapper">
+            <table class="min-w-full divide-y divide-gray-200">
+                <thead class="bg-gray-50">
+                    <tr>
+                        <th class="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase col-freeze-1">Date</th>
+                        <th class="px-3 py-2 text-right text-xs font-medium text-gray-500 uppercase col-freeze-2">Qty</th>
+                        <th class="px-3 py-2 text-right text-xs font-medium text-gray-500 uppercase">Remain</th>
+                        <th class="px-3 py-2 text-right text-xs font-medium text-gray-500 uppercase">Buy $</th>
+                        <th class="px-3 py-2 text-right text-xs font-medium text-gray-500 uppercase">Cost</th>
+                        <th class="px-3 py-2 text-right text-xs font-medium text-gray-500 uppercase">Unrealized</th>
+                        <th class="px-3 py-2 text-right text-xs font-medium text-gray-500 uppercase">Realized</th>
+                        <th class="px-3 py-2 text-center text-xs font-medium text-gray-500 uppercase">Actions</th>
+                    </tr>
+                </thead>
+                    <template x-if="loading">
+                        <tbody class="bg-white">
+                            <tr><td colspan="8" class="px-4 py-8 text-center text-gray-500">Loading...</td></tr>
+                        </tbody>
+                    </template>
+                    <template x-if="!loading && lots.length === 0">
+                        <tbody class="bg-white">
+                            <tr><td colspan="8" class="px-4 py-8 text-center text-gray-500">No buy records for this year. Add a buy transaction above.</td></tr>
+                        </tbody>
+                    </template>
+                    <template x-for="lot in lots" :key="lot.txn_id">
+                        <tbody class="bg-white divide-y divide-gray-200">
+                            <tr class="hover:bg-gray-50">
+                                <td class="px-3 py-2 whitespace-nowrap text-sm text-gray-900 col-freeze-1" x-text="lot.date"></td>
+                                <td class="px-3 py-2 whitespace-nowrap text-right text-sm text-gray-900 col-freeze-2" x-text="fmtQty(lot.quantity)"></td>
+                                <td class="px-3 py-2 whitespace-nowrap text-right text-sm font-semibold" :class="lot.remaining > 0 ? 'text-green-700' : 'text-gray-400'" x-text="fmtQty(lot.remaining)"></td>
+                                <td class="px-3 py-2 whitespace-nowrap text-right text-sm" x-text="fmt$(lot.buy_price)"></td>
+                                <td class="px-3 py-2 whitespace-nowrap text-right text-sm" x-text="fmt$(lot.cost_basis)"></td>
+                                <td class="px-3 py-2 whitespace-nowrap text-right text-sm font-medium" :class="lot.unrealized_pl >= 0 ? 'text-green-600' : 'text-red-600'" x-text="lot.remaining > 0 ? fmt$(lot.unrealized_pl) : '-'"></td>
+                                <td class="px-3 py-2 whitespace-nowrap text-right text-sm font-medium" :class="lot.realized_pl >= 0 ? 'text-green-600' : 'text-red-600'" x-text="lot.total_sold > 0 ? fmt$(lot.realized_pl) : '-'"></td>
+                                <td class="px-3 py-2 whitespace-nowrap text-center space-x-1">
+                                    <button x-show="lot.remaining > 0" @click="openSell(lot)" class="text-red-600 hover:text-red-800 text-xs font-medium">Sell</button>
+                                    <button x-show="lot.sells.length > 0" @click="toggleSells(lot.txn_id)" class="text-blue-600 hover:text-blue-800 text-xs" x-text="lot.showSells ? 'Hide' : 'Sells(' + lot.sells.length + ')'"></button>
+                                </td>
+                            </tr>
+                            <tr x-show="lot.showSells" class="bg-gray-50">
+                                <td colspan="8" class="px-4 py-2">
+                                    <div class="pl-4">
+                                        <p class="text-sm font-medium text-gray-500 mb-1">Sell History (FIFO):</p>
+                                        <table class="w-full max-w-lg text-sm">
+                                            <thead>
+                                                <tr class="text-gray-400 border-b border-gray-200">
+                                                    <th class="text-left py-1 pr-4">Date</th>
+                                                    <th class="text-right py-1 px-4">Qty</th>
+                                                    <th class="text-right py-1 px-4">Sell $</th>
+                                                    <th class="text-right py-1 px-4">Value</th>
+                                                    <th class="text-right py-1 pl-4">P&L</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                <template x-for="sell in lot.sells" :key="sell.txn_id">
+                                                    <tr class="border-b border-gray-100">
+                                                        <td class="py-1 pr-4" x-text="sell.date"></td>
+                                                        <td class="text-right py-1 px-4" x-text="fmtQty(sell.quantity)"></td>
+                                                        <td class="text-right py-1 px-4" x-text="fmt$(sell.price)"></td>
+                                                        <td class="text-right py-1 px-4" x-text="fmt$(sell.quantity * sell.price)"></td>
+                                                        <td class="text-right py-1 pl-4 font-medium" :class="((sell.price - lot.buy_price) * sell.quantity) >= 0 ? 'text-green-600' : 'text-red-600'" x-text="fmt$((sell.price - lot.buy_price) * sell.quantity)"></td>
+                                                    </tr>
+                                                </template>
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </td>
+                            </tr>
+                        </tbody>
+                    </template>
+            </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- Sell Modal -->
+    <div x-show="sellModalOpen" x-cloak
+        class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50"
+        @keydown.escape.window="closeSell()">
+        <div class="bg-white rounded-lg p-6 w-full max-w-md mx-4" @click.away="closeSell()">
+            <h3 class="text-lg font-semibold mb-4">Sell Shares</h3>
+            <div class="space-y-3">
+                <p class="text-sm text-gray-500">Available: <span class="font-medium text-gray-900" x-text="fmtQty(sellForm.available) + ' shares'"></span></p>
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-1">Sell Quantity</label>
+                    <input type="number" step="1" min="1" x-model="sellForm.quantity" :max="sellForm.available" placeholder="Qty"
+                        @keydown="if(['-', 'e', 'E', '+'].includes($event.key)) $event.preventDefault()"
+                        class="w-full px-3 py-2 border border-gray-300 rounded-md">
+                </div>
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-1">Sell Price</label>
+                    <input type="number" step="0.01" min="0.01" x-model="sellForm.price" placeholder="$/share"
+                        @keydown="if(['-', 'e', 'E', '+'].includes($event.key)) $event.preventDefault()"
+                        class="w-full px-3 py-2 border border-gray-300 rounded-md">
+                </div>
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-1">Date</label>
+                    <input type="date" x-model="sellForm.date"
+                        class="w-full px-3 py-2 border border-gray-300 rounded-md">
+                </div>
+            </div>
+            <div class="flex gap-2 mt-4">
+                <button @click="submitSell()" :disabled="selling"
+                    class="flex-1 bg-red-600 text-white py-2 rounded-md hover:bg-red-700 disabled:opacity-40">
+                    <span x-show="!selling">Confirm Sell</span>
+                    <span x-show="selling">...</span>
+                </button>
+                <button @click="closeSell()" class="bg-gray-300 text-gray-700 py-2 px-4 rounded-md hover:bg-gray-400">Cancel</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const portfolioId = {{ portfolio.id }};
+
+        // Directly fix the select dropdown DOM value on pageshow/load to match the URL parameter
+        window.addEventListener('pageshow', () => {
+            const params = new URLSearchParams(window.location.search);
+            const year = params.get('year');
+            if (year) {
+                const sel = document.querySelector('select[x-model="selectedYear"]');
+                if (sel) sel.value = year;
+            }
+        });
+    </script>
+    <script src="../static/js/portfolio_detail.js?v=31"></script>
+</body>
+
+</html>

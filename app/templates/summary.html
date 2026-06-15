@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Portfolio Summary</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+    <style>
+        [x-cloak] {
+            display: none !important;
+        }
+
+        /* Mobile table: horizontal scroll with first 3 columns frozen */
+        .table-scroll-wrapper {
+            overflow-x: auto;
+            -webkit-overflow-scrolling: touch;
+        }
+        .table-scroll-wrapper thead th,
+        .table-scroll-wrapper tbody td {
+            white-space: nowrap;
+        }
+        /* Freeze first 3 columns: Ticker, Description, Current Price */
+        .table-scroll-wrapper .col-freeze-1,
+        .table-scroll-wrapper .col-freeze-2,
+        .table-scroll-wrapper .col-freeze-3 {
+            position: sticky;
+            z-index: 10;
+            background: inherit;
+        }
+        .table-scroll-wrapper thead .col-freeze-1 {
+            left: 0;
+            background: #f9fafb;
+            z-index: 20;
+        }
+        .table-scroll-wrapper thead .col-freeze-2 {
+            left: 100px;
+            background: #f9fafb;
+            z-index: 20;
+        }
+        .table-scroll-wrapper thead .col-freeze-3 {
+            left: 260px;
+            background: #f9fafb;
+            z-index: 20;
+        }
+        .table-scroll-wrapper tbody .col-freeze-1 {
+            left: 0;
+            background: #ffffff;
+        }
+        .table-scroll-wrapper tbody .col-freeze-2 {
+            left: 100px;
+            background: #ffffff;
+        }
+        .table-scroll-wrapper tbody .col-freeze-3 {
+            left: 260px;
+            background: #ffffff;
+        }
+        .table-scroll-wrapper tbody tr:hover .col-freeze-1,
+        .table-scroll-wrapper tbody tr:hover .col-freeze-2,
+        .table-scroll-wrapper tbody tr:hover .col-freeze-3 {
+            background: #f9fafb;
+        }
+
+        /* Landscape prompt for mobile portrait */
+        .landscape-prompt {
+            display: none;
+        }
+        @media (max-width: 768px) and (orientation: portrait) {
+            .landscape-prompt {
+                display: flex;
+            }
+        }
+    </style>
+</head>
+
+<body class="bg-gray-100 min-h-screen" x-data="portfolioApp()" x-init="init()" onunload="">
+    <!-- Header -->
+    <nav class="bg-white shadow">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div class="flex justify-between h-16">
+                <div class="flex items-center">
+                    <h1 class="text-xl font-bold text-gray-800">Portfolio Tracker</h1>
+                </div>
+                <div class="flex items-center space-x-4">
+                    <span class="text-sm text-gray-600">{{ user.display_name or user.telegram_id }}</span>
+                    <a href="logout" class="text-sm text-blue-600 hover:text-blue-800">Logout</a>
+                </div>
+            </div>
+        </div>
+    </nav>
+
+    <!-- Main Content -->
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        <!-- Controls Row: Year + Search + Add + Total P&L -->
+        <div class="bg-white p-6 rounded-lg shadow mb-6">
+            <div class="flex gap-4 items-end flex-wrap">
+                <!-- Year Filter -->
+                <div class="w-32 flex-shrink-0">
+                    <label class="block text-sm font-medium text-gray-700 mb-1">Year</label>
+                    <select x-model="selectedYear" @change="loadSummary()"
+                        class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500">
+                        {% for y in range(selected_year if selected_year > 2026 else 2026, 2019, -1) %}
+                        <option value="{{ y }}">{{ y }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+
+                <!-- Search Ticker -->
+                <div class="flex-1 min-w-0 relative" @click.away="showDropdown = false">
+                    <label class="block text-sm font-medium text-gray-700 mb-1">Search Ticker</label>
+                    <input type="text" x-model="tickerSearch" @input="searchTickers()"
+                        @focus="if(tickerResults.length > 0) showDropdown = true"
+                        @keydown.enter.prevent="selectFirstResult()" placeholder="Type to search (e.g. NVD, AAPL)..."
+                        class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500">
+                    <!-- Dropdown Results -->
+                    <div x-show="showDropdown && tickerResults.length > 0" x-cloak
+                        class="absolute z-10 w-full mt-1 bg-white border border-gray-300 rounded-md shadow-lg max-h-60 overflow-y-auto">
+                        <template x-for="(ticker, index) in tickerResults" :key="ticker.symbol">
+                            <button @click="selectTicker(ticker)"
+                                class="w-full text-left px-4 py-2 hover:bg-blue-50 border-b border-gray-100 last:border-b-0">
+                                <span class="font-bold text-gray-900" x-text="ticker.symbol"></span>
+                                <span class="text-gray-500 ml-2 text-sm" x-text="ticker.name"></span>
+                            </button>
+                        </template>
+                    </div>
+                </div>
+
+                <!-- Add Button (always visible) -->
+                <div class="w-24 flex-shrink-0">
+                    <label class="block text-sm font-medium text-gray-700 mb-1">&nbsp;</label>
+                    <button @click="addPortfolio()" :disabled="!selectedTicker || adding"
+                        class="w-full bg-green-600 text-white px-4 py-2 rounded-md hover:bg-green-700 transition font-medium disabled:opacity-40 disabled:cursor-not-allowed">
+                        <span x-show="!adding">Add</span>
+                        <span x-show="adding">...</span>
+                    </button>
+                </div>
+
+                <!-- Total Profit / Loss -->
+                <div class="flex-shrink-0">
+                    <p class="text-sm text-gray-500 mb-1">Total Profit / Loss</p>
+                    <p class="text-2xl font-bold" :class="totalPL >= 0 ? 'text-green-600' : 'text-red-600'"
+                        x-text="formatCurrency(totalPL)"></p>
+                </div>
+            </div>
+
+            <!-- Loading indicator -->
+            <p x-show="searching" class="text-sm text-gray-500 mt-2">Searching...</p>
+        </div>
+
+        <!-- Landscape Orientation Prompt (mobile portrait only) -->
+        <div class="landscape-prompt bg-blue-50 border border-blue-200 rounded-lg p-4 mb-4 items-center gap-3">
+            <svg class="w-6 h-6 text-blue-500 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z"/>
+            </svg>
+            <p class="text-sm text-blue-700">
+                <strong>Tip:</strong> Rotate your phone to <strong>landscape</strong> mode to see more columns. The first 3 columns (Ticker, Description, Price) stay visible while scrolling.
+            </p>
+        </div>
+
+        <!-- Portfolio Records Table -->
+        <div class="bg-white rounded-lg shadow overflow-hidden">
+            <div class="table-scroll-wrapper">
+            <table class="min-w-full divide-y divide-gray-200">
+                <thead class="bg-gray-50">
+                    <tr>
+                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider col-freeze-1">
+                            Ticker</th>
+                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider col-freeze-2">
+                            Description</th>
+                        <th class="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider col-freeze-3">
+                            Current Price</th>
+                        <th class="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">
+                            Quantity</th>
+                        <th class="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">
+                            Invested</th>
+                        <th class="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">
+                            Profit/Loss</th>
+                        <th class="px-6 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider">
+                            Actions</th>
+                    </tr>
+                </thead>
+                <tbody class="bg-white divide-y divide-gray-200">
+                    <template x-if="loading">
+                        <tr>
+                            <td colspan="7" class="px-6 py-8 text-center text-gray-500">Loading...</td>
+                        </tr>
+                    </template>
+                    <template x-if="!loading && records.length === 0">
+                        <tr>
+                            <td colspan="7" class="px-6 py-8 text-center text-gray-500">No portfolio records yet. Search
+                                and add a ticker above to get started.</td>
+                        </tr>
+                    </template>
+                    <template x-for="record in records" :key="record.ticker">
+                        <tr class="hover:bg-gray-50">
+                            <td class="px-6 py-4 whitespace-nowrap font-medium text-gray-900 col-freeze-1" x-text="record.ticker">
+                            </td>
+                            <td class="px-6 py-4 whitespace-nowrap text-gray-600 col-freeze-2" x-text="record.description"></td>
+                            <td class="px-6 py-4 whitespace-nowrap text-right font-medium text-blue-700 col-freeze-3"
+                                x-text="record.current_price ? formatCurrency(record.current_price) : '-'"></td>
+                            <td class="px-6 py-4 whitespace-nowrap text-right" x-text="record.quantity"></td>
+                            <td class="px-6 py-4 whitespace-nowrap text-right"
+                                x-text="formatCurrency(record.total_invested)"></td>
+                            <td class="px-6 py-4 whitespace-nowrap text-right font-medium"
+                                :class="record.profit_loss >= 0 ? 'text-green-600' : 'text-red-600'"
+                                x-text="formatCurrency(record.profit_loss)"></td>
+                            <td class="px-6 py-4 whitespace-nowrap text-center">
+                                <a :href="'portfolio/' + record.id + '?year=' + selectedYear"
+                                    class="text-blue-600 hover:text-blue-800 text-sm">See Details</a>
+                            </td>
+                        </tr>
+                    </template>
+                </tbody>
+            </table>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Pass server-side selected_year to the JS app
+        window.INITIAL_YEAR = {{ selected_year }};
+
+        // Global pageshow handler — runs on bfcache restore even when Alpine is frozen.
+        // Directly fixes the <select> DOM element so the visible value matches the URL.
+        window.addEventListener('pageshow', () => {
+            const params = new URLSearchParams(window.location.search);
+            const year = params.get('year');
+            if (year) {
+                const sel = document.querySelector('select[x-model="selectedYear"]');
+                if (sel) sel.value = year;
+            }
+        });
+    </script>
+    <script src="./static/js/summary.js?v=11"></script>
+</body>
+
+</html>

@@ -1,0 +1,25 @@
+# Database
+portfolio.db
+*.db
+
+# Logs
+app.log
+app.pid
+*.log
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Environments
+.venv/
+venv/
+env/
+ENV/
+
+# Configuration and temp files
+.deploy_config
+deploy.zip
+deploy_to_ubuntu.bat
